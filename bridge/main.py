@@ -641,6 +641,14 @@ class Plugin:
                 root = Path(tmp); root.chmod(0o711)
                 db = root / 'db'; stage = root / 'packages'; gpg = Path(private) / 'gnupg'
                 (db / 'sync').mkdir(parents=True); stage.mkdir(); gpg.mkdir(mode=0o700)
+                # An empty private database makes pacman plan every dependency, so reuse the installed set.
+                code, config = await self._cmd(10, 'pacman-conf')
+                match = re.search(r'^\s*DBPath\s*=\s*(\S+)\s*$', config, re.M) if code == 0 else None
+                if not match:
+                    return False
+                local = Path(match.group(1)) / 'local'
+                if local.is_dir():
+                    (db / 'local').symlink_to(local, target_is_directory=True)
                 if not await self._prepare_keyring(gpg):
                     return False
                 base = ('pacman', '--dbpath', str(db), '--cachedir', str(stage),
@@ -651,7 +659,10 @@ class Plugin:
                 if code != 0:
                     return False
                 rows = [line.split('\t') for line in metadata.splitlines()]
-                if len(rows) != len(PACKAGES) or any(len(r) != 4 for r in rows) or {r[0] for r in rows} != set(PACKAGES):
+                rows = [row for row in rows if len(row) == 4 and row[0] in PACKAGES]
+                if not rows:
+                    return bool(self._saved())
+                if len(rows) != len(PACKAGES) or {row[0] for row in rows} != set(PACKAGES):
                     return False
                 for name, filename, version, signature in rows:
                     if not re.fullmatch(re.escape(name) + r'-[0-9][^/]*\.pkg\.tar\.(?:zst|xz|gz)', filename) or not version:

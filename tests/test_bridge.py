@@ -239,13 +239,19 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
             real_lstat = Path.lstat
             def lstat(path, *args, **kwargs):
                 if path == Path(tmp): return Mock(st_mode=0o41777, st_uid=0)
-                return real_lstat(path, *args, **kwargs)
+                fields = list(real_lstat(path, *args, **kwargs)); fields[4] = 0
+                return os.stat_result(fields)
+            Path(tmp, 'pacmandb', 'local').mkdir(parents=True)
             calls = []
             names = ['fprintd', 'libfprint', 'libgusb']
+            plan = ['dependency'] + names
             async def cmd(timeout, *args):
                 calls.append(args)
+                if args[0] == 'pacman-conf':
+                    return 0, f'DBPath = {tmp}/pacmandb\n'
                 if '-Sp' in args:
-                    return 0, ''.join(f'{n}\t{n}-1-1-x86_64.pkg.tar.zst\t1-1\tc2ln\n' for n in names)
+                    # The private database resolves the whole dependency closure; only our targets matter.
+                    return 0, ''.join(f'{n}\t{n}-1-1-x86_64.pkg.tar.zst\t1-1\tc2ln\n' for n in plan)
                 if '-Sw' in args:
                     stage = Path(args[args.index('--cachedir') + 1])
                     for n in names: (stage / f'{n}-1-1-x86_64.pkg.tar.zst').write_bytes(b'package')
